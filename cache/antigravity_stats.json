@@ -1,0 +1,13 @@
+{
+  "conversations": 527,
+  "model_turns": 41148,
+  "tool_calls": 72670,
+  "input_tokens": 626442621,
+  "output_tokens": 47096557,
+  "cache_read_tokens": 7286488641,
+  "total_tokens": 7960027819,
+  "cache_hit_rate": 92.1,
+  "plugins": 18,
+  "mcp_servers": 15,
+  "updated_at": "2026-12-23"
+}
