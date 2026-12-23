@@ -14,17 +14,14 @@ except ImportError:
 from dateutil import relativedelta
 from lxml import etree
 
-# GitHub Personal Access Token (Classic: `repo`, `read:user`; or Fine-grained read access)
+# GitHub Personal Access Token (`repo` and `read:user` scopes)
 HEADERS = {"authorization": "token " + os.environ["ACCESS_TOKEN"]}
 USER_NAME = os.environ.get("USER_NAME", "nowa277")
-# GitHub account join date (used for dynamic Uptime without exposing personal birthday)
-START_DATE = datetime.datetime(2026, 2, 9)
 QUERY_COUNT = {
     "user_getter": 0,
     "follower_getter": 0,
     "graph_repos_stars": 0,
     "recursive_loc": 0,
-    "graph_commits": 0,
     "loc_query": 0,
 }
 OWNER_ID = None
@@ -44,18 +41,7 @@ def daily_uptime(start_date: datetime.datetime) -> str:
     if diff.months or diff.years:
         parts.append(f"{diff.months} month{format_plural(diff.months)}")
     parts.append(f"{diff.days} day{format_plural(diff.days)}")
-    anniv = " *" if (diff.months == 0 and diff.days == 0 and diff.years > 0) else ""
-    return ", ".join(parts) + anniv
-
-
-def fmt_human_num(n: int) -> str:
-    if n >= 1_000_000_000:
-        return f"{n / 1_000_000_000:.2f}B"
-    if n >= 1_000_000:
-        return f"{n / 1_000_000:.1f}M"
-    if n >= 10_000:
-        return f"{n / 1_000:.1f}K"
-    return f"{n:,}"
+    return ", ".join(parts)
 
 
 def query_count(funct_id: str) -> None:
@@ -151,7 +137,6 @@ def graph_repos_stars(count_type: str, owner_affiliation: list, cursor=None, tot
 
 
 def recursive_loc(owner, repo_name, data, cache_comment):
-    """Iteratively fetch only commits authored by OWNER_ID via GitHub GraphQL server-side author filter."""
     query = """
     query ($repo_name: String!, $owner: String!, $owner_id: ID!, $cursor: String) {
       repository(name: $repo_name, owner: $owner) {
@@ -172,9 +157,7 @@ def recursive_loc(owner, repo_name, data, cache_comment):
         }
       }
     }"""
-    addition_total = 0
-    deletion_total = 0
-    my_commits = 0
+    addition_total = deletion_total = my_commits = 0
     cursor = None
     owner_id = OWNER_ID["id"]
 
@@ -315,7 +298,7 @@ def cache_builder(edges, comment_size=7, force_cache=False):
 
     force_close_file(data, cache_comment)
 
-    loc_add, loc_del = 0, 0
+    loc_add = loc_del = 0
     for line in data:
         parts = line.split()
         if len(parts) >= 5:
@@ -341,12 +324,9 @@ def find_and_replace(root, element_id: str, new_text: str):
 
 
 def dot_sep(n: int) -> str:
-    if n <= 0:
-        return ""
-    if n == 1:
-        return " "
-    if n == 2:
-        return ". "
+    if n <= 0: return ""
+    if n == 1: return " "
+    if n == 2: return ". "
     return " " + ("." * (n - 2)) + " "
 
 
@@ -359,38 +339,21 @@ def justify_field(root, element_id: str, new_text, available_width: int):
     find_and_replace(root, f"{element_id}_dots", dots)
 
 
-def load_antigravity_stats():
-    p = Path("cache/antigravity_stats.json")
-    if not p.exists():
-        return None
-    return json.loads(p.read_text(encoding="utf-8"))
-
-
 def svg_overwrite(filename: str, uptime_str: str, commit_data: int, star_data: int, repo_data: int, contrib_data: int, follower_data: int, loc_data: list):
     tree = etree.parse(filename)
     root = tree.getroot()
 
-    # Exact width budgets matching 58-column right panel:
-    # ". Uptime:" = 9 chars -> available = 58 - 9 = 49
     justify_field(root, "age_data", uptime_str, PANEL_COLS - 9)
 
-    # Repos | Stars row (left=34, mid=3, right=21 -> 58)
-    # Left: ". Repos:" (8) + dots + repo_str + " {Contributed: " + contrib_str + "}"
     contrib_str = f"{contrib_data:,}"
     find_and_replace(root, "contrib_data", contrib_str)
     repo_budget = 34 - 8 - len(f" {{Contributed: {contrib_str}}}")
     justify_field(root, "repo_data", repo_data, repo_budget)
-    # Right: "Stars:" (6) -> budget = 21 - 6 = 15
     justify_field(root, "star_data", star_data, 21 - 6)
 
-    # Commits | Followers row (left=34, mid=3, right=21 -> 58)
-    # Left: ". Commits:" (10) -> budget = 34 - 10 = 24
     justify_field(root, "commit_data", commit_data, 34 - 10)
-    # Right: "Followers:" (10) -> budget = 21 - 10 = 11
     justify_field(root, "follower_data", follower_data, 21 - 10)
 
-    # Lines of Code row (total 58 chars):
-    # ". Lines of Code on GitHub:" (26) + dots + loc_net + " ( " + loc_add + "++, " + loc_del + "-- )"
     add_str = f"{loc_data[0]:,}"
     del_str = f"{loc_data[1]:,}"
     net_str = f"{loc_data[2]:,}"
@@ -401,23 +364,10 @@ def svg_overwrite(filename: str, uptime_str: str, commit_data: int, star_data: i
     loc_budget = max(len(net_str) + 1, PANEL_COLS - 26 - tail_len)
     justify_field(root, "loc_data", net_str, loc_budget)
 
-    # Sync Antigravity telemetry from cache/antigravity_stats.json if present
-    ag = load_antigravity_stats()
-    if ag:
-        tok_str = f"{fmt_human_num(ag['total_tokens'])} ({fmt_human_num(ag['input_tokens'])} in, {fmt_human_num(ag['output_tokens'])} out)"
-        cache_str = f"{ag['cache_hit_rate']}% ({fmt_human_num(ag['cache_read_tokens'])} cached) · {fmt_human_num(ag['model_turns'])} turns"
-        ext_str = f"{ag['plugins']} Plugins, {ag['mcp_servers']} MCP Servers"
-        justify_field(root, "ag_tokens", tok_str, PANEL_COLS - 9)          # ". Tokens:" (9)
-        justify_field(root, "ag_cache", cache_str, PANEL_COLS - 12)        # ". Cache.Hit:" (12)
-        justify_field(root, "ag_sessions", f"{ag['conversations']:,}", 28 - 11)  # ". Sessions:" (11)
-        justify_field(root, "ag_tools", f"{ag['tool_calls']:,}", 27 - 11)        # "Tool.Calls:" (11)
-        justify_field(root, "ag_ext", ext_str, PANEL_COLS - 13)            # ". Extensions:" (13)
-
     tree.write(filename, encoding="utf-8", xml_declaration=True)
 
 
 if __name__ == "__main__":
-    print(f"Updating neofetch profile SVGs for {USER_NAME}...")
     OWNER_ID, created_at = user_getter(USER_NAME)
     start_dt = datetime.datetime.strptime(created_at[:10], "%Y-%m-%d")
     uptime_str = daily_uptime(start_dt)
@@ -435,5 +385,5 @@ if __name__ == "__main__":
     print(
         f"Done! Uptime={uptime_str} | Repos={repo_data} (Contributed={contrib_data}) | "
         f"Stars={star_data} | Commits={commit_data:,} | Followers={follower_data} | "
-        f"LOC={total_loc[2]:,} ({total_loc[0]:,}++, {total_loc[1]:,}--) | Queries={QUERY_COUNT}"
+        f"LOC={total_loc[2]:,} ({total_loc[0]:,}++, {total_loc[1]:,}--)"
     )
